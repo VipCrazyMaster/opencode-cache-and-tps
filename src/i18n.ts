@@ -90,6 +90,7 @@ const ZH_T = {
   secToggle: "切换区块",
   secBalance: "余额",
   secBottom: "底部状态栏",
+  secRealtimeV1: "实时信息",
   secBorder: "面板边框",
   // ── 提示消息 ──
   keySaved: "API Key 已保存，正在查询余额...",
@@ -214,6 +215,7 @@ const EN_T: Translation = {
   secToggle: "Toggle Section",
   secBalance: "Balance",
   secBottom: "Bottom Bar",
+  secRealtimeV1: "Real-time Info",
   secBorder: "Panel Border",
   // ── 提示消息 ──
   keySaved: "API Key saved, fetching balance...",
@@ -335,6 +337,7 @@ const JA_T: Translation = {
   secToggle: "セクション切替",
   secBalance: "残高",
   secBottom: "下部ステータスバー",
+  secRealtimeV1: "リアルタイム情報",
   secBorder: "パネル枠線",
   // ── 提示消息 ──
   keySaved: "API Key 保存済み、残高を取得中...",
@@ -456,6 +459,7 @@ const KO_T: Translation = {
   secToggle: "섹션 전환",
   secBalance: "잔액",
   secBottom: "하단 상태바",
+  secRealtimeV1: "실시간 정보",
   secBorder: "패널 테두리",
   // ── 提示消息 ──
   keySaved: "API Key 저장됨, 잔액 조회 중...",

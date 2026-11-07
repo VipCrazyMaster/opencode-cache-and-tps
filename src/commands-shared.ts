@@ -1,8 +1,5 @@
-// ---------------------------------------------------------------------------
-// 命令共享层：V1/V2 斜杠命令共用的「选项构建 + 状态应用」（KV/信号/i18n/标题格式）。
-// 宿主对话框控制流差异（V1 dialog.replace / V2 await dialog.select）留在各壳。
-// ---------------------------------------------------------------------------
-import type { PanelApi, PanelSignals, DisplayStyle, TpsMode } from "./panel/panel-api"
+// V1/V2 共用的菜单、偏好与提示；对话框控制流留在各版本入口。
+import type { PanelSignals, DisplayStyle, TpsMode } from "./panel/panel-api"
 import { KV_PREFIX } from "./panel/panel-api"
 import {
   BAR_ITEMS,
@@ -17,6 +14,7 @@ import { CURRENCIES, DEFAULT_RATES } from "./currency"
 import { balanceProviders } from "./balance-providers"
 import { LANG_META, createT, type Translation, type LangCode, detectLang } from "./i18n"
 import { visualPadEnd } from "./ui"
+import { togglePreference, type BooleanPreference, type PreferenceApi } from "./preferences"
 
 /** 下拉项（与两壳 DialogSelect / dialog.select 的选项形状兼容）。 */
 export interface Choice<V> {
@@ -32,14 +30,10 @@ export interface ToastMsg {
 
 const tr = (signals: PanelSignals) => createT(() => signals.langCode())
 
-/** 通用「标签 + [ON/OFF]」选项标题（宽度与旧实现一致）。 */
 export const toggleTitle = (label: string, on: boolean): string =>
   `${visualPadEnd(label, 15)}[${on ? "ON" : "OFF"}]`
 
-/**
- * 单选菜单选项（注册表驱动）：标签定宽 + 当前项打勾。
- * /cache-style、/cache-lang、/cache-tps 的选项构建共用，避免三处重复同一模板。
- */
+/** 单选菜单：标签定宽，标记当前项。 */
 export function radioChoices<T extends string>(
   items: readonly { id: T; label: string }[],
   current: string,
@@ -49,18 +43,6 @@ export function radioChoices<T extends string>(
     title: `${visualPadEnd(it.label, width)}${current === it.id ? "✓" : ""}`,
     value: it.id,
   }))
-}
-
-/** 区块 key ↔ i18n 标签键。 */
-const SECTION_LABEL_KEYS: Record<string, keyof Translation> = {
-  detail: "secDetail",
-  model: "secModel",
-  dist: "distTitle",
-  skills: "secSkills",
-  perf: "secPerf",
-  balance: "secBalance",
-  bottom: "secBottom",
-  border: "secBorder",
 }
 
 // ── 币种 ────────────────────────────────────────────────────────────────
@@ -73,7 +55,7 @@ export function currencyChoices(): Choice<string>[] {
 }
 
 export async function applyCurrency(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   code: string,
 ): Promise<ToastMsg> {
@@ -94,7 +76,7 @@ export async function applyCurrency(
 
 /** 解析并应用汇率；非法（≤0）返回 null（调用方不弹 toast）。 */
 export async function applyRate(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   raw: string,
 ): Promise<ToastMsg | null> {
@@ -107,12 +89,16 @@ export async function applyRate(
 
 // ── 性能模型过滤 ───────────────────────────────────────────────────────
 
-export async function applyPerfFilter(api: PanelApi, signals: PanelSignals): Promise<ToastMsg> {
-  const cur = signals.perfModelFilter()
-  signals.setPerfModelFilter(!cur)
+export async function applyPerfFilter(
+  api: PreferenceApi,
+  signals: PanelSignals,
+): Promise<ToastMsg> {
+  const enabled = await togglePreference(api, `${KV_PREFIX}.perf_model_filter`, {
+    get: signals.perfModelFilter,
+    set: signals.setPerfModelFilter,
+  })
   const t = tr(signals)
-  await api.kv.set(`${KV_PREFIX}.perf_model_filter`, !cur)
-  return { message: t(!cur ? "perfFilterOn" : "perfFilterOff") }
+  return { message: t(enabled ? "perfFilterOn" : "perfFilterOff") }
 }
 
 // ── 显示样式 ───────────────────────────────────────────────────────────
@@ -128,7 +114,7 @@ export function styleChoices(signals: PanelSignals, current: string): Choice<Dis
 }
 
 export async function applyStyle(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   id: string,
 ): Promise<ToastMsg> {
@@ -140,96 +126,67 @@ export async function applyStyle(
   return { message: t("styleSet", { s: t(hit ? hit.labelKey : "styleDefault") }) }
 }
 
-// ── 侧栏区块 ────────────────────────────────────────────────────────
+// ── 显示区块 ────────────────────────────────────────────────────────
 
 export function sectionChoices(signals: PanelSignals): Choice<string>[] {
   const t = tr(signals)
-  const on = (k: string) => sectionGetters(signals)[k]()
-  return [
-    { title: toggleTitle(t("secDetail"), on("detail")), value: "detail" },
-    { title: toggleTitle(t("secModel"), on("model")), value: "model" },
-    { title: toggleTitle(t("distTitle"), on("dist")), value: "dist" },
-    { title: toggleTitle(t("secSkills"), on("skills")), value: "skills" },
-    { title: toggleTitle(t("secPerf"), on("perf")), value: "perf" },
-    { title: toggleTitle(t("secBalance"), on("balance")), value: "balance" },
-    { title: toggleTitle(t("secBottom"), on("bottom")), value: "bottom" },
-    { title: toggleTitle(t("secBorder"), signals.borderVisible()), value: "border" },
-  ]
+  return Object.entries(sectionSettings(signals)).map(([value, setting]) => ({
+    title: toggleTitle(t(setting.label), setting.get()),
+    value,
+  }))
 }
 
 export async function applySection(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   id: string,
-): Promise<ToastMsg> {
+): Promise<ToastMsg | null> {
+  const setting = sectionSettings(signals)[id]
+  if (!setting) return null
+  const enabled = await togglePreference(api, sectionKey(id), setting)
   const t = tr(signals)
   if (id === "border") {
-    const cur = signals.borderVisible()
-    signals.setBorderVisible(!cur)
-    await api.kv.set(`${KV_PREFIX}.border`, !cur)
-    return { message: !cur ? t("borderShown") : t("borderHidden") }
+    return { message: t(enabled ? "borderShown" : "borderHidden") }
   }
-  const key = `${KV_PREFIX}.section.${id}`
-  const cur = sectionGetters(signals)[id]?.() ?? true
-  if (id === "detail") signals.setSectionDetail(!cur)
-  if (id === "model") signals.setSectionModel(!cur)
-  if (id === "dist") signals.setSectionDist(!cur)
-  if (id === "skills") signals.setSectionSkills(!cur)
-  if (id === "perf") signals.setSectionPerf(!cur)
-  if (id === "balance") signals.setSectionBalance(!cur)
-  if (id === "bottom") signals.setSectionBottom(!cur)
-  await api.kv.set(key, !cur)
   return {
-    message: t(!cur ? "sectionShown" : "sectionHidden", {
-      s: t(SECTION_LABEL_KEYS[id] ?? "secToggle"),
+    message: t(enabled ? "sectionShown" : "sectionHidden", {
+      s: t(setting.label),
     }),
   }
 }
 
-// ── content segments（/cache-bar 唯一段菜单；段两态行为见 BAR_ITEMS 注释）──
+// ── 内容段 ──────────────────────────────────────────────────────────
 
-/** BAR_ITEMS ↔ 信号 setter 映射（/cache-bar 应用与偏好恢复共用；新增段只需改此处 + BAR_ITEMS）。 */
-function barItemSetters(signals: PanelSignals): Record<BarItemId, (v: boolean) => void> {
-  return {
-    hit: signals.setBarShowHit,
-    tokens: signals.setBarShowTokens,
-    balance: signals.setBarShowBalance,
-    ttft: signals.setBarShowTtft,
-    speed: signals.setBarShowSpeed,
-    lat: signals.setBarShowLat,
-    tool: signals.setBarShowTool,
-  }
-}
-
-/** 内容段菜单选项（注册表驱动，7 段）。速度计算方式已独立为 /cache-tps。 */
 export function barItemChoices(signals: PanelSignals): Choice<BarItemId>[] {
   const t = tr(signals)
+  const settings = barItemSettings(signals)
   return BAR_ITEMS.map((it) => ({
-    title: toggleTitle(t(it.labelKey), barItemGetters(signals)[it.id]()),
+    title: toggleTitle(t(it.labelKey), settings[it.id].get()),
     value: it.id,
   }))
 }
 
 export async function applyBarItem(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   id: BarItemId,
 ): Promise<ToastMsg> {
   const t = tr(signals)
-  const cur = barItemGetters(signals)[id]()
-  barItemSetters(signals)[id](!cur)
+  const enabled = await togglePreference(
+    api,
+    `${KV_PREFIX}.bar.${id}`,
+    barItemSettings(signals)[id],
+  )
   const item = BAR_ITEMS.find((i) => i.id === id)
-  await api.kv.set(`${KV_PREFIX}.bar.${id}`, !cur)
   return {
-    message: t(!cur ? "sectionShown" : "sectionHidden", {
+    message: t(enabled ? "sectionShown" : "sectionHidden", {
       s: t(item ? item.labelKey : "barItemsTitle"),
     }),
   }
 }
 
-// ── speed calculation mode（/cache-tps 独立菜单；仅 V2 注册，V1 无 streamed 无法计算体感）──
+// ── 速度计算方式 ──────────────────────────────────────────────────────
 
-/** 速度计算方式菜单选项（注册表驱动；当前项打勾，同 /cache-style）。 */
 export function tpsModeChoices(signals: PanelSignals, current: TpsMode): Choice<TpsMode>[] {
   const t = tr(signals)
   return radioChoices(
@@ -240,7 +197,7 @@ export function tpsModeChoices(signals: PanelSignals, current: TpsMode): Choice<
 }
 
 export async function applyTpsMode(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   id: string,
 ): Promise<ToastMsg> {
@@ -252,14 +209,10 @@ export async function applyTpsMode(
   return { message: t("tpsModeSet", { s: t(hit ? hit.labelKey : "tpsOutput") }) }
 }
 
-// ── preference restore（V1/V2 常驻层共用）───────────────────────────────────
+// ── 偏好恢复 ──────────────────────────────────────────────────────────
 
-/**
- * 恢复面板偏好：语言、显示样式（含旧键迁移）、内容段开关、速度计算方式（含旧键迁移）、
- * 余额 provider / 自动切换。KV 缺省时保留信号默认值（各注册表 default）。
- * 侧栏隐藏或未挂载也需生效，故由常驻层调用。
- */
-export function restorePanelPrefs(api: PanelApi, signals: PanelSignals): void {
+/** 由常驻层恢复偏好，不依赖面板挂载。 */
+export function restorePanelPrefs(api: PreferenceApi, signals: PanelSignals): void {
   void migrateLegacyKey(api).catch((error) =>
     console.error("[cache-panel] 无法迁移余额密钥", error),
   )
@@ -270,18 +223,16 @@ export function restorePanelPrefs(api: PanelApi, signals: PanelSignals): void {
   if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) signals.setExchangeRate(rate)
   if (typeof currency === "string" && (currency === "" || currency in CURRENCIES))
     signals.setBalanceCurrency(currency)
-  const sections = sectionSetters(signals)
-  for (const id of Object.keys(sections))
-    sections[id](api.kv.get<boolean>(KV_PREFIX + ".section." + id, true) !== false)
-  signals.setBorderVisible(api.kv.get<boolean>(KV_PREFIX + ".border", true) !== false)
+  for (const [id, setting] of Object.entries(sectionSettings(signals)))
+    setting.set(api.kv.get<boolean>(sectionKey(id), true) !== false)
 
   const savedLang = api.kv.get<string>(`${KV_PREFIX}.lang`)
   if (savedLang && LANG_META.some((m) => m.code === savedLang))
     signals.setLangCode(savedLang as LangCode)
   signals.setStyle(readDisplayStyle(api.kv))
   signals.setPerfModelFilter(api.kv.get<boolean>(`${KV_PREFIX}.perf_model_filter`, true) !== false)
-  const setBarItem = barItemSetters(signals)
-  for (const it of BAR_ITEMS) setBarItem[it.id](readBarItem(api.kv, it.id))
+  const barItems = barItemSettings(signals)
+  for (const it of BAR_ITEMS) barItems[it.id].set(readBarItem(api.kv, it.id))
   signals.setTpsMode(readTpsMode(api.kv))
   const provider = api.kv.get<string>(`${KV_PREFIX}.balance.provider`)
   if (typeof provider === "string" && balanceProviders.some((p) => p.id === provider)) {
@@ -293,7 +244,7 @@ export function restorePanelPrefs(api: PanelApi, signals: PanelSignals): void {
   signals.setBalanceRefresh(signals.balanceRefresh() + 1)
 }
 
-async function migrateLegacyKey(api: PanelApi): Promise<void> {
+async function migrateLegacyKey(api: PreferenceApi): Promise<void> {
   const legacy = api.kv.get<string>(`${KV_PREFIX}.ds_key`, "")
   if (!legacy) return
   if (!api.kv.get<string>(`${KV_PREFIX}.balance.deepseek.key`, ""))
@@ -312,7 +263,7 @@ export function langChoices(current: LangCode): Choice<LangCode>[] {
 }
 
 export async function applyLang(
-  api: PanelApi,
+  api: PreferenceApi,
   signals: PanelSignals,
   code: LangCode,
 ): Promise<ToastMsg> {
@@ -327,7 +278,8 @@ export function configToast(signals: PanelSignals): ToastMsg {
   const t = tr(signals)
   const sym = signals.currencySymbol()
   const rate = signals.exchangeRate()
-  const on = (k: string) => (sectionGetters(signals)[k]() ? "ON" : "OFF")
+  const settings = sectionSettings(signals)
+  const on = (k: string) => (settings[k].get() ? "ON" : "OFF")
   return {
     title: t("panelConfigTitle"),
     message: t("panelConfigMsg", {
@@ -345,37 +297,36 @@ export function configToast(signals: PanelSignals): ToastMsg {
   }
 }
 
-function sectionGetters(s: PanelSignals): Record<string, () => boolean> {
+interface SectionSetting extends BooleanPreference {
+  label: keyof Translation
+}
+
+function sectionKey(id: string): string {
+  return id === "border" ? `${KV_PREFIX}.border` : `${KV_PREFIX}.section.${id}`
+}
+
+function sectionSettings(s: PanelSignals): Record<string, SectionSetting> {
   return {
-    detail: s.sectionDetail,
-    model: s.sectionModel,
-    dist: s.sectionDist,
-    skills: s.sectionSkills,
-    perf: s.sectionPerf,
-    balance: s.sectionBalance,
-    bottom: s.sectionBottom,
+    detail: { label: "secDetail", get: s.sectionDetail, set: s.setSectionDetail },
+    model: { label: "secModel", get: s.sectionModel, set: s.setSectionModel },
+    dist: { label: "distTitle", get: s.sectionDist, set: s.setSectionDist },
+    skills: { label: "secSkills", get: s.sectionSkills, set: s.setSectionSkills },
+    perf: { label: "secPerf", get: s.sectionPerf, set: s.setSectionPerf },
+    balance: { label: "secBalance", get: s.sectionBalance, set: s.setSectionBalance },
+    bottom: { label: "secBottom", get: s.sectionBottom, set: s.setSectionBottom },
+    border: { label: "secBorder", get: s.borderVisible, set: s.setBorderVisible },
   }
 }
-function sectionSetters(s: PanelSignals): Record<string, (v: boolean) => void> {
+
+function barItemSettings(s: PanelSignals): Record<BarItemId, BooleanPreference> {
   return {
-    detail: s.setSectionDetail,
-    model: s.setSectionModel,
-    dist: s.setSectionDist,
-    skills: s.setSectionSkills,
-    perf: s.setSectionPerf,
-    balance: s.setSectionBalance,
-    bottom: s.setSectionBottom,
-  }
-}
-function barItemGetters(s: PanelSignals): Record<BarItemId, () => boolean> {
-  return {
-    hit: s.barShowHit,
-    tokens: s.barShowTokens,
-    balance: s.barShowBalance,
-    ttft: s.barShowTtft,
-    speed: s.barShowSpeed,
-    lat: s.barShowLat,
-    tool: s.barShowTool,
+    hit: { get: s.barShowHit, set: s.setBarShowHit },
+    tokens: { get: s.barShowTokens, set: s.setBarShowTokens },
+    balance: { get: s.barShowBalance, set: s.setBarShowBalance },
+    ttft: { get: s.barShowTtft, set: s.setBarShowTtft },
+    speed: { get: s.barShowSpeed, set: s.setBarShowSpeed },
+    lat: { get: s.barShowLat, set: s.setBarShowLat },
+    tool: { get: s.barShowTool, set: s.setBarShowTool },
   }
 }
 

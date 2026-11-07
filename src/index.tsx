@@ -1,4 +1,3 @@
-import { childSessionChoices } from "./child-sessions"
 /** @jsxImportSource @opentui/solid */
 
 import type { JSX } from "@opentui/solid"
@@ -9,7 +8,6 @@ import type {
   TuiSlotPlugin,
   TuiPluginModule,
   TuiDialogStack,
-  TuiPromptRef,
   SequenceBindingLike,
 } from "@opencode-ai/plugin/tui"
 import type { Message, AssistantMessage } from "@opencode-ai/sdk"
@@ -29,15 +27,11 @@ import {
   applyLang,
   applyPerfFilter,
   applyRate,
-  applySection,
   barItemChoices,
   notifySetting,
-  configToast,
   currencyChoices,
   langChoices,
-  sectionChoices,
   styleChoices,
-  restorePanelPrefs,
 } from "./commands-shared"
 import { createT } from "./i18n"
 import { num } from "./tokens"
@@ -59,6 +53,9 @@ import { TokenCachePanel } from "./panel/TokenCachePanel"
 import { createPanelSignals } from "./panel/signals"
 import { createBalanceController, BALANCE_POLL_MS } from "./balance-controller"
 import { persistPreference } from "./preferences"
+import { createV1Display } from "./v1/display"
+import { createV1PromptSlots } from "./v1/prompt-slots"
+import { childSessionChoices } from "./child-sessions"
 
 // OpenCode TUI 进程在运行时提供的 Bun / Node 全局变量。
 declare const process:
@@ -165,10 +162,7 @@ function keyShortcut(api: TuiPluginApi, command: string, fallback: string): stri
   }
 }
 
-/**
- * 输入框 hint 行（session_prompt 的 hint）：路径 · 命中率 · TPS（min 样式去标签）。
- * 经 ui.Prompt 的 hint prop 注入，宿主右侧 token/commands 提示自动保留。
- */
+/** 替换 hint 左侧，保留宿主右侧的用量和快捷键。 */
 function BottomStatusBar(props: {
   api: TuiPluginApi
   signals: PanelSignals
@@ -180,31 +174,20 @@ function BottomStatusBar(props: {
 
   const perfVersion = createPerfRefreshTick(props.api)
 
-  // ── 命中率 + 用量（口径见 src/stats.ts，与侧边栏/V2 底栏同源）──
-  const stats = createMemo(() => {
-    const id = sid
-    if (!id) return null
-    return collectUsageBySession(props.api, id)
-  })
+  const stats = createMemo(() => (sid ? collectUsageBySession(props.api, sid) : null))
 
-  // ── 模型过滤键（过滤关闭 / 会话未知 → null=不过滤）：单独成 memo，避免每次 part 事件
-  // 都走 currentModelKey 的回退分支（遍历全部消息）──
+  // 单独缓存模型键，避免每次 part 事件都回溯消息。
   const modelKey = createMemo(() => {
-    const id = sid
-    if (!id || !props.signals.perfModelFilter()) return null
-    return currentModelKey(props.api, id)
+    if (!sid || !props.signals.perfModelFilter()) return null
+    return currentModelKey(props.api, sid)
   })
 
-  // ── 最近精确值（口径见 perf.ts lastPerfValues）：首字/延迟取最近有效样本，速度独立
-  // 回溯到最近一次有效值；与 V2 底栏、侧边栏同一实现 ──
   const perfValues = createMemo(() => {
-    const id = sid
-    if (!id) return { sample: null, tps: null }
+    if (!sid) return { sample: null, tps: null }
     void perfVersion()
-    return lastPerfValues(props.api, id, modelKey())
+    return lastPerfValues(props.api, sid, modelKey())
   })
 
-  // ── 会话累计 tokens（tokens 段开启时显示）──
   const tokTotal = createMemo(() => {
     const s = stats()
     if (!s) return null
@@ -212,7 +195,6 @@ function BottomStatusBar(props: {
     return total > 0 ? total : null
   })
 
-  // ── 余额文本（共享 balanceState，与侧边栏同源）──
   const balanceText = createMemo(() => {
     const st = props.signals.balanceState()
     if (st.status === "ok" && st.data)
@@ -226,9 +208,6 @@ function BottomStatusBar(props: {
     return "-"
   })
 
-  // 余额轮询与自动切换 provider 都在 tui() 常驻层（见 src/balance.ts），与侧栏挂载无关
-
-  // ── 主题色（与侧边栏同口径）──
   const pal = createMemo(() => {
     const th = props.api.theme.current as Record<string, unknown>
     const sat = (k: string, fb: string) => desaturateTo(th[k], MAX_SAT, fb)
@@ -248,7 +227,7 @@ function BottomStatusBar(props: {
     return pal().error
   })
 
-  // 命中率趋势：最后一条与上一条的差值；|Δ| < 0.05 视为无变化（null = 不显示）
+  // 小于显示精度的趋势不显示。
   const trend = createMemo(() => {
     const s = stats()
     if (!s || s.prevHitRate < 0 || s.hitRate < 0) return null
@@ -256,7 +235,6 @@ function BottomStatusBar(props: {
     return Math.abs(d) < 0.05 ? null : d
   })
 
-  // 路径显示（替换宿主默认 hint 左侧的 cwd 文本）
   const directory = createMemo(() => {
     try {
       return props.api.state.path.directory
@@ -265,38 +243,21 @@ function BottomStatusBar(props: {
     }
   })
 
-  // 终端宽度信号：resize 事件更新（宿主不约束 hint 行宽，路径截断按终端宽手算）。
-  // ResizeEmitter：项目未装 @types/node，CliRenderer 继承的 EventEmitter 类型不可见的最小声明。
-  interface ResizeEmitter {
-    on(event: "resize", cb: () => void): unknown
-    off(event: "resize", cb: () => void): unknown
-  }
+  // hint 行没有宽度约束，随终端 resize 重新计算路径截断。
   const [termW, setTermW] = createSignal(props.api.renderer.terminalWidth)
-  // resize 事件为主通道；接口不可用时退化为 1s 轮询兜底（值不变不触发更新）
   createEffect(() => {
-    const r = props.api.renderer as unknown as ResizeEmitter
-    const hasEvent = typeof r.on === "function" && typeof r.off === "function"
-    if (hasEvent) {
-      const onResize = () => setTermW(props.api.renderer.terminalWidth)
-      r.on("resize", onResize)
-      onCleanup(() => r.off("resize", onResize))
-      return
-    }
-    const timer = setInterval(() => setTermW(props.api.renderer.terminalWidth), 1000)
-    onCleanup(() => clearInterval(timer))
+    const onResize = () => setTermW(props.api.renderer.terminalWidth)
+    props.api.renderer.on("resize", onResize)
+    onCleanup(() => props.api.renderer.off("resize", onResize))
   })
 
-  // 统计分段（单一数据源，渲染逐段着色）：各段 /cache-bar 独立开关；min 样式去标签。
   const statsSegs = createMemo<StatSeg[]>(() => {
     const s = stats()
     const plain = props.signals.style() === "min"
     const segs: StatSeg[] = []
-    // 段间分隔符：仅当已有内容时插入，避免关闭首段后出现前导「·」
     const sep = () => {
       if (segs.length) segs.push({ text: " · ", color: pal().muted })
     }
-    // 无数据（新会话）时省略命中率段，避免「命中率 --」占位（与 V2 底栏统一；
-    // hint 行左侧路径不受影响，照常显示）
     if (props.signals.barShowHit() && s && s.hitRate >= 0) {
       const hr = (Math.floor(s.hitRate * 10) / 10).toFixed(1) + "%"
       if (!plain) segs.push({ text: t("barHit") + " ", color: pal().muted })
@@ -317,9 +278,7 @@ function BottomStatusBar(props: {
         segs.push({ text: fmtCompact(total), color: pal().text })
       }
     }
-    // 性能段固定顺序 首字 → 速度 → 延迟（/cache-bar 开关），与实时块、侧边栏性能区一致；
-    // 标签/开关经 pushPerfSegs 与实时块同口径（dsh：首 Token 文案 + 速度/延迟省去）；
-    // 流式期间宿主将 hint 行整体替换为忙碌行，与右侧实时值天然互斥，不存在同屏双值
+    // 忙碌时宿主会隐藏 hint，精确值与右侧实时值不会同时出现。
     const { sample, tps } = perfValues()
     pushPerfSegs(segs, sep, {
       style: props.signals.style(),
@@ -337,19 +296,15 @@ function BottomStatusBar(props: {
       if (!plain) segs.push({ text: t("barBal") + " ", color: pal().muted })
       segs.push({ text: balanceText(), color: pal().text })
     }
-    // 末尾分隔符：宿主会在同行拼接 context/cost 文字
+    // 与宿主同行的用量文字分隔。
     if (segs.length) segs.push({ text: " · ", color: pal().muted })
     return segs
   })
-  const statsW = createMemo(() => {
-    let w = 0
-    for (const sg of statsSegs()) w += visualWidth(sg.text)
-    return w
-  })
+  const statsW = createMemo(() =>
+    statsSegs().reduce((width, seg) => width + visualWidth(seg.text), 0),
+  )
 
-  // 宿主右侧 usage 文本复刻（1.18.16 Prompt 口径，仅用于估算宽度而非渲染）：
-  // 最后一条 output>0 的 assistant → tokens 合计 + context 百分比 + 费用。
-  // 硬编码宿主格式；宿主升级若改渲染需同步，否则路径截断漂移（truncateVisual 兜底）。
+  // 复刻宿主用量格式以估算宽度；宿主格式变化时需同步。
   const sessionCost = createMemo(() => {
     try {
       return num(props.api.state.session.get(sid)?.cost)
@@ -358,9 +313,8 @@ function BottomStatusBar(props: {
     }
   })
   const usageText = createMemo(() => {
-    const id = sid
-    if (!id) return ""
-    const msgs = props.api.state.session.messages(id) as Message[]
+    if (!sid) return ""
+    const msgs = props.api.state.session.messages(sid) as Message[]
     let last: AssistantMessage | undefined
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i]
@@ -392,7 +346,6 @@ function BottomStatusBar(props: {
     return cost > 0 ? context + " · " + fmtCost(cost) : context
   })
 
-  // 宿主右侧文本：usage（有数据）或 "快捷键 agents" + commands，快捷键动态读取
   const rightText = createMemo(() => {
     const cmds = keyShortcut(props.api, "command.palette.show", "ctrl+p") + " commands"
     const u = usageText()
@@ -401,52 +354,33 @@ function BottomStatusBar(props: {
   })
   const rightW = createMemo(() => visualWidth(rightText()))
 
-  // 输入框宽度 = 终端宽 - 侧边栏(可见时 42) - 4（与宿主 session 布局 contentWidth 口径一致）
+  // 与宿主布局一致：扣除侧栏 42 列与边距 4 列。
   const inputW = createMemo(() => termW() - (props.signals.sidebarVisible() ? 42 : 0) - 4)
 
-  // 路径可用宽度 = 输入框 - 统计 - 宿主右侧 - 布局开销；低于阈值整体隐藏让位
   const dirDisplay = createMemo(() => {
     const avail = inputW() - statsW() - rightW() - PATH_CHROME
     if (avail < HIDE_PATH_BELOW) return ""
     return truncateVisual(directory(), avail)
   })
-  // 状态栏关闭（仅路径）时同样在极窄条件下隐藏路径
-  const dirFallback = createMemo(() => {
-    const avail = inputW() - rightW() - PATH_CHROME
-    if (avail < HIDE_PATH_BELOW) return ""
-    return truncateVisual(directory(), avail)
-  })
-
-  // 恢复显隐偏好（默认显示）；关闭时回退为仅显示路径，与宿主默认 hint 行一致
-
   return (
-    <Show
-      when={props.signals.sectionBottom()}
-      fallback={<text fg={pal().muted}>{dirFallback()}</text>}
+    <box
+      marginLeft={1}
+      flexGrow={1}
+      flexShrink={0}
+      flexDirection="row"
+      justifyContent="space-between"
     >
-      <box
-        marginLeft={1}
-        flexGrow={1}
-        flexShrink={0}
-        flexDirection="row"
-        justifyContent="space-between"
-      >
-        <text fg={pal().muted}>{dirDisplay()}</text>
-        <box flexDirection="row">
-          <text>
-            <For each={statsSegs()}>{(sg) => <span style={{ fg: sg.color }}>{sg.text}</span>}</For>
-          </text>
-        </box>
+      <text fg={pal().muted}>{dirDisplay()}</text>
+      <box flexDirection="row">
+        <text>
+          <For each={statsSegs()}>{(sg) => <span style={{ fg: sg.color }}>{sg.text}</span>}</For>
+        </text>
       </box>
-    </Show>
+    </box>
   )
 }
 
-/**
- * 输入框行右侧（session_prompt_right）：流式期间显示实时分段（按内容段开关：
- * 首字/速度/延迟/工具，默认 速度/工具 开）。busy 时宿主把 hint 行整体替换为
- * 忙碌行，输入框右侧不受影响；无实时内容（非流式或相关段全关）回落插槽透传。
- */
+/** 右侧插槽只追加实时内容，与其他插件共存。 */
 function PromptRightStatus(props: {
   api: TuiPluginApi
   signals: PanelSignals
@@ -463,7 +397,7 @@ function PromptRightStatus(props: {
     }
   })
 
-  // 任一实时态段开启才启动心跳与估算（全关 = 无实时显示，纯透传宿主右槽）
+  // 总开关由插槽控制；所有内容段关闭时也停止心跳。
   const anyLiveOn = createMemo(() => anyLiveSegment(props.signals))
   const liveTick = createBusyTick(props.api, () => sid, anyLiveOn)
   const live = createMemo(() => {
@@ -485,10 +419,7 @@ function PromptRightStatus(props: {
   })
 
   return (
-    <Show
-      when={segs().length > 0}
-      fallback={<props.api.ui.Slot name="session_prompt_right" session_id={sid} />}
-    >
+    <Show when={segs().length > 0}>
       <text wrapMode="none">
         <For each={segs()}>{(sg) => <span style={{ fg: sg.color }}>{sg.text}</span>}</For>
       </text>
@@ -516,48 +447,35 @@ function createSidebarSlot(api: TuiPluginApi, signals: PanelSignals): TuiSlotPlu
 
 const tui: TuiPlugin = async (api: TuiPluginApi) => {
   const signals = createPanelSignals()
+  const display = createV1Display(api, signals)
   const { balanceProviderId, balanceUnsupported, balanceRefresh, langCode, setBalanceRefresh } =
     signals
 
   api.slots.register(createSidebarSlot(api, signals))
 
-  // 输入框 hint 行（session_prompt，replace）：重渲染 Prompt 仅替换 hint 行左侧，
-  // 在路径与右侧 token/commands 之间插入 命中率(+趋势) · 首字 · 速度 · 延迟（精确口径，顺序同实时块）。
-  api.slots.register({
-    order: 55,
-    slots: {
-      session_prompt(
-        _ctx: TuiSlotContext,
-        input: {
-          session_id: string
-          visible?: boolean
-          disabled?: boolean
-          on_submit?: () => void
-          ref?: (ref: TuiPromptRef | undefined) => void
-        },
-      ): JSX.Element {
-        return (
-          <api.ui.Prompt
-            sessionID={input.session_id}
-            visible={input.visible}
-            disabled={input.disabled}
-            onSubmit={input.on_submit}
-            ref={input.ref}
-            hint={<BottomStatusBar api={api} signals={signals} sessionId={input.session_id} />}
-            // 透传宿主 session_prompt_right 插槽（无注册时为 null），避免遮挡其他插件
-            right={<PromptRightStatus api={api} signals={signals} sessionId={input.session_id} />}
-          />
-        )
-      },
-    },
-  })
+  api.slots.register(
+    createV1PromptSlots(signals, display, {
+      prompt: (input) => (
+        <api.ui.Prompt
+          sessionID={input.session_id}
+          visible={input.visible}
+          disabled={input.disabled}
+          onSubmit={input.on_submit}
+          ref={input.ref}
+          hint={<BottomStatusBar api={api} signals={signals} sessionId={input.session_id} />}
+          right={<api.ui.Slot name="session_prompt_right" session_id={input.session_id} />}
+        />
+      ),
+      right: (input) => (
+        <PromptRightStatus api={api} signals={signals} sessionId={input.session_id} />
+      ),
+    }),
+  )
 
-  // ── 运行时设置的斜杠命令 ──
-
-  // ── 显示偏好恢复：KV 就绪后优先用户设置（/cache-lang、/cache-style、/cache-bar） ──
+  // KV 就绪后恢复设置，再由插槽决定是否替换输入框。
   const restorePrefs = () => {
     try {
-      restorePanelPrefs(api, signals)
+      display.restore()
     } catch {}
   }
   if (api.kv.ready) {
@@ -760,17 +678,17 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
     {
       title: "Cache: Toggle Section",
       value: "cache.section",
-      description: "Show or hide a sidebar section",
+      description: "Show or hide plugin sections and real-time info",
       slash: { name: "cache-section" },
       onSelect: (dialog) => {
         const t = createT(() => langCode())
         dialog?.replace(() => (
           <api.ui.DialogSelect
             title={t("secToggle")}
-            options={sectionChoices(signals)}
+            options={display.sectionChoices()}
             onSelect={(opt) => {
               void notifySetting(
-                applySection(api, signals, opt.value),
+                display.applySection(opt.value),
                 (message) => api.ui.toast(message),
                 signals,
               )
@@ -786,7 +704,7 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
       description: "Display the current plugin configuration",
       slash: { name: "cache-config" },
       onSelect: (dialog) => {
-        api.ui.toast(configToast(signals))
+        api.ui.toast(display.configToast())
         dialog?.clear()
       },
     },

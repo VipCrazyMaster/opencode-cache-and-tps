@@ -12,6 +12,7 @@ import {
   type Translate,
 } from "../src/live"
 import { KV_PREFIX } from "../src/panel/panel-api"
+import { createPreferenceFixture } from "./helpers/preferences"
 
 // ── 内容段注册表默认值：命中/速度/工具 开，Tokens/首字/延迟/余额 关 ──────────
 // （每段一个开关管两态：ttft/speed/lat 流式显实时、回合内冻结、回合结束显精确；tool 仅工具相位）
@@ -32,15 +33,10 @@ import { KV_PREFIX } from "../src/panel/panel-api"
 
 // ── readBarItem：缺失用默认值，已存值优先 ───────────────────────────────────
 {
-  const store = new Map<string, unknown>()
-  const kv = {
-    ready: true,
-    get: <T>(key: string, fallback?: T): T | undefined =>
-      store.has(key) ? (store.get(key) as T) : fallback,
-    set: (key: string, value: unknown) => {
-      store.set(key, value)
-    },
-  }
+  const {
+    api: { kv },
+    store,
+  } = createPreferenceFixture()
 
   assert.equal(readBarItem(kv, "hit"), true)
   assert.equal(readBarItem(kv, "ttft"), false)
@@ -59,12 +55,7 @@ import { KV_PREFIX } from "../src/panel/panel-api"
 
 // ── readTpsMode：新键优先、旧布尔键 tps_host 迁移、非法回落 output ──────────
 {
-  type Kv = Parameters<typeof readTpsMode>[0]
-  const mk = (entries: Record<string, unknown>): Kv =>
-    ({
-      get: <T>(key: string, fallback?: T): T | undefined =>
-        key in entries ? (entries[key] as T) : fallback,
-    }) as unknown as Kv
+  const mk = (entries: Record<string, unknown>) => createPreferenceFixture(entries).api.kv
   assert.deepEqual(
     TPS_MODES.map((m) => m.id),
     ["output", "perceived"],
@@ -167,14 +158,9 @@ import { KV_PREFIX } from "../src/panel/panel-api"
   )
 }
 
-// ── readDisplayStyle：新键优先 + 旧键迁移（含 tps_style=dsh 不再丢失）──────
+// 显示样式优先级与旧键兼容。
 {
-  type Kv = Parameters<typeof readDisplayStyle>[0]
-  const mk = (entries: Record<string, unknown>): Kv =>
-    ({
-      get: <T>(key: string, fallback?: T): T | undefined =>
-        key in entries ? (entries[key] as T) : fallback,
-    }) as unknown as Kv
+  const mk = (entries: Record<string, unknown>) => createPreferenceFixture(entries).api.kv
   assert.equal(
     readDisplayStyle(mk({ "cache_panel.style": "min", "cache_panel.style_live": "dsh" })),
     "min",
