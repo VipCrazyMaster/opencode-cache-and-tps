@@ -90,6 +90,7 @@ const ZH_T = {
   secToggle: "切换区块",
   secBalance: "余额",
   secBottom: "底部状态栏",
+  secSidebar: "侧边栏",
   secRealtimeV1: "实时信息",
   secBorder: "面板边框",
   // ── 提示消息 ──
@@ -99,7 +100,7 @@ const ZH_T = {
   rateSet: "汇率已设为 {r}",
   panelConfigTitle: "缓存面板配置",
   panelConfigMsg:
-    "币种: {c} | 汇率: {r} | 明细: {d} | 模型: {m} | 分布: {t} | 技能: {k} | 性能: {p} | 余额: {b} | 底部: {f}",
+    "币种: {c} | 汇率: {r} | 侧边栏: {s} | 明细: {d} | 模型: {m} | 分布: {t} | 技能: {k} | 性能: {p} | 余额: {b} | 底部: {f}",
   borderShown: "面板边框 已显示",
   borderHidden: "面板边框 已隐藏",
   sectionShown: "{s} 已显示",
@@ -215,6 +216,7 @@ const EN_T: Translation = {
   secToggle: "Toggle Section",
   secBalance: "Balance",
   secBottom: "Bottom Bar",
+  secSidebar: "Sidebar",
   secRealtimeV1: "Real-time Info",
   secBorder: "Panel Border",
   // ── 提示消息 ──
@@ -224,7 +226,7 @@ const EN_T: Translation = {
   rateSet: "Exchange rate set to {r}",
   panelConfigTitle: "Cache Panel Config",
   panelConfigMsg:
-    "Currency: {c} | Rate: {r} | Detail: {d} | Model: {m} | Dist: {t} | Skills: {k} | Perf: {p} | Balance: {b} | Bottom: {f}",
+    "Currency: {c} | Rate: {r} | Sidebar: {s} | Detail: {d} | Model: {m} | Dist: {t} | Skills: {k} | Perf: {p} | Balance: {b} | Bottom: {f}",
   borderShown: "Panel border shown",
   borderHidden: "Panel border hidden",
   sectionShown: "{s} section shown",
@@ -337,6 +339,7 @@ const JA_T: Translation = {
   secToggle: "セクション切替",
   secBalance: "残高",
   secBottom: "下部ステータスバー",
+  secSidebar: "サイドバー",
   secRealtimeV1: "リアルタイム情報",
   secBorder: "パネル枠線",
   // ── 提示消息 ──
@@ -346,7 +349,7 @@ const JA_T: Translation = {
   rateSet: "レートを {r} に設定しました",
   panelConfigTitle: "パネル設定",
   panelConfigMsg:
-    "通貨: {c} | レート: {r} | 明細: {d} | モデル: {m} | 分布: {t} | スキル: {k} | 性能: {p} | 残高: {b} | 下部: {f}",
+    "通貨: {c} | レート: {r} | サイドバー: {s} | 明細: {d} | モデル: {m} | 分布: {t} | スキル: {k} | 性能: {p} | 残高: {b} | 下部: {f}",
   borderShown: "パネル枠線 表示",
   borderHidden: "パネル枠線 非表示",
   sectionShown: "{s} 表示",
@@ -459,6 +462,7 @@ const KO_T: Translation = {
   secToggle: "섹션 전환",
   secBalance: "잔액",
   secBottom: "하단 상태바",
+  secSidebar: "사이드바",
   secRealtimeV1: "실시간 정보",
   secBorder: "패널 테두리",
   // ── 提示消息 ──
@@ -468,7 +472,7 @@ const KO_T: Translation = {
   rateSet: "환율을 {r}(으)로 설정했습니다",
   panelConfigTitle: "패널 설정",
   panelConfigMsg:
-    "통화: {c} | 환율: {r} | 상세: {d} | 모델: {m} | 분포: {t} | 스킬: {k} | 성능: {p} | 잔액: {b} | 하단: {f}",
+    "통화: {c} | 환율: {r} | 사이드바: {s} | 상세: {d} | 모델: {m} | 분포: {t} | 스킬: {k} | 성능: {p} | 잔액: {b} | 하단: {f}",
   borderShown: "패널 테두리 표시",
   borderHidden: "패널 테두리 숨김",
   sectionShown: "{s} 표시",

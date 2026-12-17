@@ -433,12 +433,14 @@ function createSidebarSlot(api: TuiPluginApi, signals: PanelSignals): TuiSlotPlu
     slots: {
       sidebar_content(ctx: TuiSlotContext, input: { session_id: string }): JSX.Element {
         return (
-          <TokenCachePanel
-            theme={ctx.theme.current}
-            api={api}
-            sessionId={input.session_id}
-            signals={signals}
-          />
+          <Show when={signals.sectionSidebar()}>
+            <TokenCachePanel
+              theme={ctx.theme.current}
+              api={api}
+              sessionId={input.session_id}
+              signals={signals}
+            />
+          </Show>
         )
       },
     },

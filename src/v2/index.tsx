@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { createEffect, onMount, onCleanup, untrack } from "solid-js"
+import { createEffect, onMount, onCleanup, untrack, Show } from "solid-js"
 import type { Context } from "./types"
 import { createPanelApi } from "./panel-api"
 import { TokenCachePanel } from "../panel/TokenCachePanel"
@@ -91,12 +91,14 @@ export default {
     const removePanel = context.ui.slot({
       prepend: "sidebar.content",
       render: (props: any) => (
-        <TokenCachePanel
-          theme={mapTheme(context.theme)}
-          api={api}
-          sessionId={String(props?.sessionID ?? "")}
-          signals={signals}
-        />
+        <Show when={signals.sectionSidebar()}>
+          <TokenCachePanel
+            theme={mapTheme(context.theme)}
+            api={api}
+            sessionId={String(props?.sessionID ?? "")}
+            signals={signals}
+          />
+        </Show>
       ),
     })
 

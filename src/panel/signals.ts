@@ -23,6 +23,7 @@ export function createPanelSignals(): Signals {
   const [style, setStyle] = createSignal<DisplayStyle>("default")
   const [sectionBalance, setSectionBalance] = createSignal(true)
   const [sectionBottom, setSectionBottom] = createSignal(true)
+  const [sectionSidebar, setSectionSidebar] = createSignal(true)
   const [barShowHit, setBarShowHit] = createSignal(true)
   const [barShowTokens, setBarShowTokens] = createSignal(false)
   const [barShowTtft, setBarShowTtft] = createSignal(false)
@@ -70,6 +71,8 @@ export function createPanelSignals(): Signals {
     setSectionBalance,
     sectionBottom,
     setSectionBottom,
+    sectionSidebar,
+    setSectionSidebar,
     barShowHit,
     setBarShowHit,
     barShowTokens,

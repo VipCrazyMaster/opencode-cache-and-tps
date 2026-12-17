@@ -110,6 +110,9 @@ export interface PanelSignals {
   /** 底部状态栏（输入提示行）的显示开关。 */
   sectionBottom: () => boolean
   setSectionBottom: (v: boolean) => void
+  /** 侧边栏面板总开关。 */
+  sectionSidebar: () => boolean
+  setSectionSidebar: (v: boolean) => void
   /**
    * 内容段显隐（/cache-bar 开关；默认 命中/速度/工具 开，Tokens/余额/首字/延迟 关）。
    * 每段一个开关管两态：ttft/speed/lat 流式时显实时值（V1 右侧 / V2 底栏内联）、

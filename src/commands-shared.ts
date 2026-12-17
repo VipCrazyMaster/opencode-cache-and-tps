@@ -292,6 +292,7 @@ export function configToast(signals: PanelSignals): ToastMsg {
       p: on("perf"),
       b: on("balance"),
       f: on("bottom"),
+      s: on("sidebar"),
     }),
     duration: 8000,
   }
@@ -307,6 +308,7 @@ function sectionKey(id: string): string {
 
 function sectionSettings(s: PanelSignals): Record<string, SectionSetting> {
   return {
+    sidebar: { label: "secSidebar", get: s.sectionSidebar, set: s.setSectionSidebar },
     detail: { label: "secDetail", get: s.sectionDetail, set: s.setSectionDetail },
     model: { label: "secModel", get: s.sectionModel, set: s.setSectionModel },
     dist: { label: "distTitle", get: s.sectionDist, set: s.setSectionDist },

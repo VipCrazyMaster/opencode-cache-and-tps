@@ -54,7 +54,7 @@ import { createPreferenceFixture } from "./helpers/preferences"
   const choices = sectionChoices(signals)
   assert.deepEqual(
     choices.map((choice) => choice.value),
-    ["detail", "model", "dist", "skills", "perf", "balance", "bottom", "border"],
+    ["sidebar", "detail", "model", "dist", "skills", "perf", "balance", "bottom", "border"],
   )
   for (const { value } of choices) {
     const message = await applySection(api, signals, value)
